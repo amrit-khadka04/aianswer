@@ -21,6 +21,50 @@ from tkinter import messagebox, scrolledtext, ttk
 # ---------------------------------------------------------------------------
 WDA_NONE = 0x00000000
 WDA_EXCLUDEFROMCAPTURE = 0x00000011   # invisible in screen capture / share
+_GA_ROOT = 2                          # GetAncestor flag: walk to root window
+
+
+# ---------------------------------------------------------------------------
+# Module-level helper: apply screen-capture exclusion to any tkinter widget
+# ---------------------------------------------------------------------------
+
+def _exclude_from_capture(widget: tk.BaseWidget) -> bool:
+    """
+    Apply WDA_EXCLUDEFROMCAPTURE to *widget* so it is invisible in any screen
+    capture / recording tool (Google Meet, Microsoft Teams, OBS, etc.).
+
+    Returns True on success, False otherwise.
+
+    Important: tkinter's winfo_id() returns the handle of an *inner* child
+    window, not the real Win32 top-level window.  SetWindowDisplayAffinity
+    requires a top-level handle, so we use GetAncestor(GA_ROOT) to walk up
+    to the true root HWND before calling the API.
+    """
+    if platform.system() != "Windows":
+        return False
+
+    try:
+        user32 = ctypes.windll.user32
+
+        # Set proper argument / return types for correctness.
+        user32.GetAncestor.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.UINT]
+        user32.GetAncestor.restype  = ctypes.wintypes.HWND
+        user32.SetWindowDisplayAffinity.argtypes = [
+            ctypes.wintypes.HWND, ctypes.wintypes.DWORD
+        ]
+        user32.SetWindowDisplayAffinity.restype = ctypes.wintypes.BOOL
+
+        widget.update()          # ensure the HWND has been allocated
+        inner_hwnd = widget.winfo_id()
+
+        # Walk up to the actual Win32 top-level window.
+        top_hwnd = user32.GetAncestor(inner_hwnd, _GA_ROOT)
+        hwnd = top_hwnd if top_hwnd else inner_hwnd
+
+        return bool(user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+    except Exception as exc:
+        print(f"[UI] _exclude_from_capture: {exc}")
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -69,6 +113,10 @@ class SettingsDialog(tk.Toplevel):
         self.grab_set()
 
         self._build_ui()
+
+        # Hide from screen capture so settings (including API key) are not
+        # visible when the user shares their screen.
+        _exclude_from_capture(self)
 
     # ------------------------------------------------------------------
 
@@ -264,32 +312,32 @@ class OverlayWindow(tk.Tk, _DraggableMixin):
         """
         Make the window invisible in screen captures / screen sharing.
 
-        Uses SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).
+        Delegates to _exclude_from_capture() which uses GetAncestor to
+        obtain the true Win32 top-level HWND before calling
+        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).
+
         Requires Windows 10 version 2004 (build 19041) or later.
-        On older Windows or non-Windows platforms a warning is shown instead.
+        On older Windows or non-Windows platforms a warning is shown.
         """
         if platform.system() != "Windows":
             self._set_status("ℹ Screen-capture exclusion requires Windows 10 2004+",
                              self._MUTED)
             return
 
-        try:
-            self.update()                      # ensure HWND is allocated
-            hwnd = self.winfo_id()
-            ok = ctypes.windll.user32.SetWindowDisplayAffinity(
-                hwnd, WDA_EXCLUDEFROMCAPTURE
+        ok = _exclude_from_capture(self)
+        if ok:
+            self._set_status("🔒 Invisible to screen capture – visible only on your monitor",
+                             "#a3e635")
+        else:
+            err = ctypes.GetLastError()
+            self._set_status(
+                f"⚠ Screen-capture protection unavailable (Win10 2004+ required, err={err})",
+                "#f59e0b",
             )
-            if ok:
-                self._set_status("🔒 Invisible to screen capture – visible only on your monitor",
-                                 "#a3e635")
-            else:
-                err = ctypes.GetLastError()
-                self._set_status(
-                    f"⚠ Screen-capture protection unavailable (Win10 2004+ required, err={err})",
-                    "#f59e0b",
-                )
-        except Exception as exc:
-            print(f"[UI] SetWindowDisplayAffinity: {exc}")
+
+        # Re-apply whenever the window is restored from minimized state,
+        # since some Windows versions re-create the top-level HWND on deiconify.
+        self.bind("<Map>", lambda _e: _exclude_from_capture(self), add="+")
 
     # ------------------------------------------------------------------
     # Widget construction
