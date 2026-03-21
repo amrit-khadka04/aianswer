@@ -408,6 +408,50 @@ class OverlayWindow(tk.Tk, _DraggableMixin):
         )
         self._status_lbl.pack(side="left", pady=4)
 
+        # ── Control bar (packed before the expanding middle so it is
+        #    always visible at the bottom of the window) ────────────────
+        # With side="bottom", widgets stack upward, so the border frame
+        # is packed after ctrl to sit directly above the buttons.
+        ctrl = tk.Frame(self, bg=self._BAR_BG)
+        ctrl.pack(fill="x", side="bottom")
+
+        tk.Frame(self, bg="#1e2a42", height=1).pack(fill="x", side="bottom")
+
+        bs = {"font": ("Segoe UI", 9), "relief": "flat",
+              "cursor": "hand2", "padx": 12, "pady": 7, "bd": 0}
+
+        self._start_btn = tk.Button(
+            ctrl, text="▶  Start", fg="white", bg="#10b981",
+            activebackground="#059669", command=self._on_start, **bs,
+        )
+        self._start_btn.pack(side="left", padx=(10, 4), pady=6)
+
+        self._stop_btn = tk.Button(
+            ctrl, text="⏹  Stop", fg="white", bg="#ef4444",
+            activebackground="#dc2626", command=self._on_stop,
+            state="disabled", **bs,
+        )
+        self._stop_btn.pack(side="left", padx=4, pady=6)
+
+        tk.Button(ctrl, text="🗑  Clear", fg=self._FG, bg="#21262d",
+                  activebackground="#30363d", command=self._on_clear, **bs,
+                  ).pack(side="left", padx=4, pady=6)
+
+        # Opacity slider
+        op_frame = tk.Frame(ctrl, bg=self._BAR_BG)
+        op_frame.pack(side="right", padx=10, pady=4)
+
+        tk.Label(op_frame, text="Opacity:", font=("Segoe UI", 8),
+                 fg=self._MUTED, bg=self._BAR_BG).pack(side="left")
+
+        self._alpha_var = tk.DoubleVar(value=self._cfg.get("window_alpha", 0.90))
+        tk.Scale(op_frame, from_=0.3, to=1.0, resolution=0.05,
+                 orient="horizontal", variable=self._alpha_var,
+                 bg=self._BAR_BG, fg=self._FG,
+                 troughcolor="#30363d", highlightthickness=0,
+                 sliderlength=14, length=80,
+                 command=self._on_opacity).pack(side="left")
+
         # ── Main content area ─────────────────────────────────────────
         self._middle = tk.Frame(self, bg=self._BG)
         self._middle.pack(fill="both", expand=True)
@@ -524,48 +568,6 @@ class OverlayWindow(tk.Tk, _DraggableMixin):
             font=("Segoe UI", 6))
 
         self._history_count = 0
-
-        # ── Control bar ───────────────────────────────────────────────
-        ctrl = tk.Frame(self, bg=self._BAR_BG)
-        ctrl.pack(fill="x", side="bottom")
-
-        # Subtle top border on control bar
-        tk.Frame(self, bg="#1e2a42", height=1).pack(fill="x", side="bottom")
-
-        bs = {"font": ("Segoe UI", 9), "relief": "flat",
-              "cursor": "hand2", "padx": 12, "pady": 7, "bd": 0}
-
-        self._start_btn = tk.Button(
-            ctrl, text="▶  Start", fg="white", bg="#10b981",
-            activebackground="#059669", command=self._on_start, **bs,
-        )
-        self._start_btn.pack(side="left", padx=(10, 4), pady=6)
-
-        self._stop_btn = tk.Button(
-            ctrl, text="⏹  Stop", fg="white", bg="#ef4444",
-            activebackground="#dc2626", command=self._on_stop,
-            state="disabled", **bs,
-        )
-        self._stop_btn.pack(side="left", padx=4, pady=6)
-
-        tk.Button(ctrl, text="🗑  Clear", fg=self._FG, bg="#21262d",
-                  activebackground="#30363d", command=self._on_clear, **bs,
-                  ).pack(side="left", padx=4, pady=6)
-
-        # Opacity slider
-        op_frame = tk.Frame(ctrl, bg=self._BAR_BG)
-        op_frame.pack(side="right", padx=10, pady=4)
-
-        tk.Label(op_frame, text="Opacity:", font=("Segoe UI", 8),
-                 fg=self._MUTED, bg=self._BAR_BG).pack(side="left")
-
-        self._alpha_var = tk.DoubleVar(value=self._cfg.get("window_alpha", 0.90))
-        tk.Scale(op_frame, from_=0.3, to=1.0, resolution=0.05,
-                 orient="horizontal", variable=self._alpha_var,
-                 bg=self._BAR_BG, fg=self._FG,
-                 troughcolor="#30363d", highlightthickness=0,
-                 sliderlength=14, length=80,
-                 command=self._on_opacity).pack(side="left")
 
     # ------------------------------------------------------------------
     # Helper widget factories
