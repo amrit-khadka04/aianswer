@@ -120,7 +120,20 @@ class AIInterviewAssistant:
                 recent = " ".join(self._transcript_history[-5:])
                 question, answer = self._groq.get_answer(recent)
 
-                self._window.update_display(question, answer)
+                # Only update the display when we have a substantive answer
+                # – skip placeholder / "still-listening" responses so that
+                #   a good previous answer is not replaced mid-sentence.
+                _PLACEHOLDER_QUESTIONS = {
+                    "Listening…", "Listening...",
+                    "Detected question…", "Detected question...",
+                }
+                _PLACEHOLDER_ANSWERS = {
+                    "Waiting for question…", "Waiting for question...",
+                }
+                if (question not in _PLACEHOLDER_QUESTIONS
+                        and answer not in _PLACEHOLDER_ANSWERS):
+                    self._window.update_display(question, answer)
+
                 self._window.set_status("🎙  Recording and analysing…", "#f87171")
 
             except Exception as exc:
