@@ -16,8 +16,10 @@ class Config:
         "groq_api_key": "",
         "llm_model": "llama-3.3-70b-versatile",
         "whisper_model": "whisper-large-v3",
-        "chunk_duration": 5,        # seconds of audio per transcription request
-        "audio_source": "both",     # "both" | "microphone" | "loopback"
+        "chunk_duration": 15,       # max seconds of audio per transcription request
+        "audio_source": "loopback", # "loopback" | "both" | "microphone"
+        "silence_threshold": 800,   # int16 RMS amplitude below which audio counts as silence
+        "silence_duration": 1.5,    # seconds of continuous silence that marks end-of-speech
         "window_alpha": 0.90,
         "window_x": 50,
         "window_y": 50,

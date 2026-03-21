@@ -54,8 +54,10 @@ class AIInterviewAssistant:
         # Build the audio capture component
         self._audio = AudioCapture(
             on_audio_chunk=self._on_audio_chunk,
-            chunk_duration=self._cfg.get("chunk_duration", 5),
-            audio_source=self._cfg.get("audio_source", "both"),
+            chunk_duration=self._cfg.get("chunk_duration", 15),
+            audio_source=self._cfg.get("audio_source", "loopback"),
+            silence_threshold=self._cfg.get("silence_threshold", 800),
+            silence_duration=self._cfg.get("silence_duration", 1.5),
         )
 
     # ------------------------------------------------------------------
@@ -64,8 +66,13 @@ class AIInterviewAssistant:
 
     def _on_audio_chunk(self, audio_bytes: bytes, sample_rate: int,
                         channels: int, source: str):
-        """Enqueue an audio chunk for processing if recording is active."""
-        if self._running:
+        """Receive an audio chunk from a capture thread and enqueue it for processing.
+
+        Chunks from the microphone are intentionally dropped so that the user's
+        own voice never triggers an answer — only the interviewer's audio
+        (captured via system-audio loopback) is processed.
+        """
+        if self._running and source == "loopback":
             self._audio_queue.put((audio_bytes, sample_rate, channels, source))
 
     # ------------------------------------------------------------------
@@ -136,8 +143,10 @@ class AIInterviewAssistant:
         self._groq.update_api_key(self._cfg.get("groq_api_key", ""))
         self._groq.llm_model = self._cfg.get("llm_model")
         self._groq.whisper_model = self._cfg.get("whisper_model")
-        self._audio.chunk_duration = self._cfg.get("chunk_duration", 5)
-        self._audio.audio_source = self._cfg.get("audio_source", "both")
+        self._audio.chunk_duration = self._cfg.get("chunk_duration", 15)
+        self._audio.audio_source = self._cfg.get("audio_source", "loopback")
+        self._audio.silence_threshold = self._cfg.get("silence_threshold", 800)
+        self._audio.silence_duration = self._cfg.get("silence_duration", 1.5)
 
         self._running = True
 
@@ -183,6 +192,10 @@ class AIInterviewAssistant:
             self._groq.update_api_key(self._cfg.get("groq_api_key", ""))
             self._groq.llm_model = self._cfg.get("llm_model")
             self._groq.whisper_model = self._cfg.get("whisper_model")
+            self._audio.chunk_duration = self._cfg.get("chunk_duration", 15)
+            self._audio.audio_source = self._cfg.get("audio_source", "loopback")
+            self._audio.silence_threshold = self._cfg.get("silence_threshold", 800)
+            self._audio.silence_duration = self._cfg.get("silence_duration", 1.5)
 
     # ------------------------------------------------------------------
     # Entry point
