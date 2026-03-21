@@ -201,27 +201,42 @@ class SettingsDialog(tk.Toplevel):
 
         # --- Audio source ---------------------------------------------
         self._lbl(frm, "Audio Source:").pack(fill="x", pady=(12, 2))
-        self._src_var = tk.StringVar(value=self.config_obj.get("audio_source", "both"))
+        self._src_var = tk.StringVar(value=self.config_obj.get("audio_source", "loopback"))
         self._combo(frm, self._src_var, [
+            "loopback",
             "both",
             "microphone",
-            "loopback",
         ]).pack(fill="x")
         tk.Label(frm,
-                 text="  'both' captures mic + system audio (recommended for remote interviews)",
+                 text="  'loopback' captures system audio only (interviewer's voice – recommended)",
                  font=("Segoe UI", 8), fg=self._MUTED, bg=self._BG).pack(anchor="w")
 
         # --- Chunk duration -------------------------------------------
-        self._lbl(frm, "Audio Chunk Duration (seconds):").pack(fill="x", pady=(12, 2))
-        self._chunk_var = tk.IntVar(value=self.config_obj.get("chunk_duration", 5))
+        self._lbl(frm, "Max Audio Chunk Duration (seconds):").pack(fill="x", pady=(12, 2))
+        self._chunk_var = tk.IntVar(value=self.config_obj.get("chunk_duration", 15))
         row = tk.Frame(frm, bg=self._BG)
         row.pack(fill="x")
-        tk.Scale(row, from_=3, to=15, orient="horizontal",
+        tk.Scale(row, from_=5, to=30, orient="horizontal",
                  variable=self._chunk_var,
                  bg=self._BG, fg=self._FG,
                  troughcolor="#2d3748", highlightthickness=0,
                  sliderlength=15).pack(side="left", fill="x", expand=True)
         tk.Label(row, textvariable=self._chunk_var, width=3,
+                 font=("Segoe UI", 10), fg=self._FG, bg=self._BG).pack(side="left")
+
+        # --- Silence duration -----------------------------------------
+        self._lbl(frm, "Silence Duration (seconds — pause that marks end of sentence):").pack(
+            fill="x", pady=(12, 2))
+        self._silence_dur_var = tk.DoubleVar(
+            value=self.config_obj.get("silence_duration", 1.5))
+        row2 = tk.Frame(frm, bg=self._BG)
+        row2.pack(fill="x")
+        tk.Scale(row2, from_=0.5, to=3.0, resolution=0.1, orient="horizontal",
+                 variable=self._silence_dur_var,
+                 bg=self._BG, fg=self._FG,
+                 troughcolor="#2d3748", highlightthickness=0,
+                 sliderlength=15).pack(side="left", fill="x", expand=True)
+        tk.Label(row2, textvariable=self._silence_dur_var, width=4,
                  font=("Segoe UI", 10), fg=self._FG, bg=self._BG).pack(side="left")
 
         # --- Buttons --------------------------------------------------
@@ -251,6 +266,7 @@ class SettingsDialog(tk.Toplevel):
         self.config_obj.set("whisper_model", self._whisper_var.get())
         self.config_obj.set("audio_source", self._src_var.get())
         self.config_obj.set("chunk_duration", self._chunk_var.get())
+        self.config_obj.set("silence_duration", round(self._silence_dur_var.get(), 1))
         self.result = True
         self.destroy()
 

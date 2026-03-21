@@ -8,8 +8,17 @@ Supports two streams:
 
 Requires pyaudiowpatch for loopback support on Windows.
 Falls back to microphone-only if pyaudiowpatch is unavailable.
+
+Voice Activity Detection (VAD):
+  Each stream uses RMS-based silence detection.  Audio is buffered while the
+  speaker is talking and the accumulated chunk is fired only once a period of
+  silence (silence_duration seconds of RMS below silence_threshold) is detected,
+  or when the buffer reaches chunk_duration seconds (hard cap).  This ensures
+  answers are generated after the interviewer finishes a complete sentence.
 """
 
+import math
+import struct
 import threading
 import time
 
@@ -28,25 +37,49 @@ except ImportError:
 CHUNK_FRAMES = 1024   # frames per read call
 
 
+def _rms(data: bytes) -> float:
+    """Return the RMS amplitude of a raw int16 PCM audio chunk."""
+    count = len(data) // 2
+    if count == 0:
+        return 0.0
+    shorts = struct.unpack_from(f"<{count}h", data)
+    mean_sq = sum(s * s for s in shorts) / count
+    return math.sqrt(mean_sq)
+
+
 class AudioCapture:
     """
-    Dual-stream audio capture (microphone + WASAPI loopback).
+    Dual-stream audio capture (microphone + WASAPI loopback) with VAD.
 
     Callback signature:
         on_audio_chunk(audio_bytes: bytes, sample_rate: int,
                        channels: int, source: str)
+
+    Audio is accumulated until a period of silence (silence_duration seconds
+    of RMS below silence_threshold) is detected, or until chunk_duration
+    seconds of speech have been collected (hard cap).  This means answers are
+    only triggered once the speaker finishes a complete sentence.
     """
 
-    def __init__(self, on_audio_chunk, chunk_duration: int = 5,
-                 audio_source: str = "both"):
+    def __init__(self, on_audio_chunk, chunk_duration: int = 15,
+                 audio_source: str = "loopback",
+                 silence_threshold: float = 800.0,
+                 silence_duration: float = 1.5):
         """
-        :param on_audio_chunk:  Callable receiving completed audio chunks.
-        :param chunk_duration:  Seconds of audio collected before callback fires.
-        :param audio_source:    "both" | "microphone" | "loopback"
+        :param on_audio_chunk:    Callable receiving completed audio chunks.
+        :param chunk_duration:    Maximum seconds of audio buffered before the
+                                  chunk is emitted regardless of VAD state.
+        :param audio_source:      "loopback" | "both" | "microphone"
+        :param silence_threshold: RMS amplitude below which a frame is treated
+                                  as silence (int16 scale, 0–32767).
+        :param silence_duration:  Seconds of continuous silence after which the
+                                  buffered speech is emitted as a completed chunk.
         """
         self.on_audio_chunk = on_audio_chunk
         self.chunk_duration = chunk_duration
         self.audio_source = audio_source
+        self.silence_threshold = silence_threshold
+        self.silence_duration = silence_duration
 
         self.is_recording = False
         self._threads: list = []
@@ -168,7 +201,14 @@ class AudioCapture:
 
     def _capture_stream(self, device_index: int, sample_rate: int,
                         channels: int, source: str):
-        """Open a PyAudio stream and collect audio until stop() is called."""
+        """
+        Open a PyAudio stream and collect audio with VAD until stop() is called.
+
+        Frames are buffered while speech is detected (RMS >= silence_threshold).
+        When RMS drops below silence_threshold for silence_duration seconds the
+        buffer is flushed via the on_audio_chunk callback.  A hard cap of
+        chunk_duration seconds prevents the buffer growing without bound.
+        """
         try:
             stream = self._pa.open(
                 format=_pa_module.paInt16,
@@ -182,24 +222,62 @@ class AudioCapture:
             print(f"[Audio] Failed to open {source} stream: {exc}")
             return
 
-        frames = []
-        # How many CHUNK_FRAMES batches make one chunk_duration seconds
-        target_count = max(1, int(sample_rate * self.chunk_duration / CHUNK_FRAMES))
+        # Holds speech frames plus any trailing silence frames accumulated
+        # after the last spoken frame (both are needed for natural audio output).
+        accumulated_frames: list = []
+        in_speech = False
+        silence_frame_count = 0
+
+        # How many CHUNK_FRAMES make up silence_duration and chunk_duration
+        silence_target = max(1, int(sample_rate * self.silence_duration / CHUNK_FRAMES))
+        max_frames = max(1, int(sample_rate * self.chunk_duration / CHUNK_FRAMES))
+
+        def _emit():
+            if not accumulated_frames:
+                return
+            audio_bytes = b"".join(accumulated_frames)
+            accumulated_frames.clear()
+            try:
+                self.on_audio_chunk(audio_bytes, sample_rate, channels, source)
+            except Exception as cb_exc:
+                print(f"[Audio] Callback error: {cb_exc}")
 
         while self.is_recording:
             try:
                 data = stream.read(CHUNK_FRAMES, exception_on_overflow=False)
-                frames.append(data)
-                if len(frames) >= target_count:
-                    audio_bytes = b"".join(frames)
-                    frames = []
-                    try:
-                        self.on_audio_chunk(audio_bytes, sample_rate, channels, source)
-                    except Exception as cb_exc:
-                        print(f"[Audio] Callback error: {cb_exc}")
+                rms = _rms(data)
+
+                if rms >= self.silence_threshold:
+                    # Active speech — accumulate and reset silence counter
+                    in_speech = True
+                    silence_frame_count = 0
+                    accumulated_frames.append(data)
+
+                    # Hard cap: emit immediately if buffer is full
+                    if len(accumulated_frames) >= max_frames:
+                        _emit()
+                        in_speech = False
+                        silence_frame_count = 0
+                else:
+                    if in_speech:
+                        # Silence after speech — keep buffering (preserves
+                        # trailing audio) but increment the silence counter.
+                        silence_frame_count += 1
+                        accumulated_frames.append(data)
+
+                        if silence_frame_count >= silence_target:
+                            # Silence long enough: speaker finished sentence
+                            _emit()
+                            in_speech = False
+                            silence_frame_count = 0
+                    # else: silence before any speech — discard frame silently
+
             except Exception as exc:
                 print(f"[Audio] {source} read error: {exc}")
                 time.sleep(0.1)
+
+        # Flush any remaining buffered speech on stop
+        _emit()
 
         try:
             stream.stop_stream()
